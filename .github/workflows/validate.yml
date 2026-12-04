@@ -27,3 +27,11 @@ jobs:
         run: node --check assets/js/app.js
       - name: Verify search and filter regression
         run: node --test tests/app.test.cjs
+      - name: Install browser test dependency
+        run: npm install --no-save --package-lock=false playwright@1.51.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke test (desktop and mobile)
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 &
+          node tests/browser.cjs

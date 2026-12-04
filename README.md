@@ -13,7 +13,7 @@ python -m http.server 8000
 3. Build in a feature branch: `python scripts/build_from_excel.py "data/source-media.php 2.xlsx"` (replace filename with the new workbook; use --dataset-version YYYY-MM-DD if the release date differs from the gazette date).
 4. Inspect data/validation-report.json (added, removed, modified, unchanged, ambiguous identity rows). Investigate every ambiguous match; new IDs prevent accidental favorite reassignment. Confirm clinical source changes with the official publication.
 5. Run `python scripts/build_from_excel.py "data/source-media.php 2.xlsx" --check` and `node --test tests/app.test.cjs`. Use the new filename for both commands and update the workflow path accordingly.
-6. Commit workbook, JSON files and report together. Open PR, check CI and browser smoke test, merge to main only when approved. GitHub Pages deploys main.
+6. Commit workbook, JSON files and report together. Open PR, check CI and automated desktop/mobile Chromium smoke test, merge to main only when approved. GitHub Pages deploys main.
 
 Dataset version identifies the data release, not the app release. Clinical source fields are retained after whitespace normalization. For new account/code definitions the builder intentionally fails closed until rules are reviewed. No automatic external downloads or edits to official data.
 

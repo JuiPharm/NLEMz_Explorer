@@ -88,3 +88,27 @@ mark{background:rgba(250,204,21,.3); color:inherit; padding:0 2px; border-radius
   .brand-wrap{align-items:flex-start}
   .brand-mark{width:78px; height:78px; border-radius:20px; padding:10px}
 }
+
+/* V2: maintain usable filters and prevent overflow on small screens. */
+body{color-scheme:dark} body.light{color-scheme:light}
+.hero,.hero-main,.hero-stats,.search-wrap,.stat-card,.field,.field select,.card,.detail-block{min-width:0}
+.hero-stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.toolbar{flex-wrap:wrap}
+.cards{grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
+.card,.detail-block{overflow-wrap:anywhere}
+.field small{font-size:12px;color:var(--muted);line-height:1.5}
+.field select[multiple]{min-height:128px}
+.filters{max-height:calc(100vh - 180px);overflow:auto}
+@media(max-width:960px){.filters{max-height:none;overflow:visible}}
+@media(max-width:560px){
+  .hero{position:static;padding:12px;gap:12px}
+  .hero-stats{gap:6px}
+  .stat-card{padding:10px}
+  .stat-value{font-size:22px}
+  .stat-value.small{font-size:12px;overflow-wrap:anywhere}
+  .search-wrap{padding:12px}
+  .search-wrap input{font-size:16px}
+  .detail-grid{grid-template-columns:1fr}
+  .detail-head,.detail-body{padding:12px}
+  .brand-mark{flex:0 0 64px;width:64px;height:64px}
+}
