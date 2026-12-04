@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NLEM Explorer Premium</title>
+  <title>NLEM Explorer V2</title>
   <meta name="theme-color" content="#0f172a" />
   <link rel="icon" type="image/x-icon" href="favicon.ico" />
   <link rel="icon" type="image/png" sizes="32x32" href="assets/images/favicon-32.png" />
@@ -20,7 +20,7 @@
         <img src="assets/images/logo.png" alt="NLEM Explorer logo" class="brand-logo" />
       </div>
       <div class="brand-copy">
-        <div class="eyebrow">National List of Essential Medicines</div>
+        <div class="eyebrow">National List of Essential Medicines · V2.0.0</div>
         <h1>NLEM Explorer</h1>
         <p class="sub">ค้นหาข้อมูลบัญชียาหลักแห่งชาติแบบใช้งานง่าย รองรับบัญชีเดิม/บัญชีใหม่ พร้อม fuzzy search ไทยและอังกฤษ</p>
       </div>
@@ -76,7 +76,10 @@
         </label>
         <label class="field">
           <span>Change code</span>
-          <select id="changeFilter"></select>
+          <select id="changeFilter" multiple size="5" aria-label="Change code (เลือกได้หลายรหัส)"></select><small>เลือกหลายรหัสด้วย Ctrl/Command หรือแตะบนมือถือ (ตรงอย่างน้อยหนึ่งรหัส)</small>
+        </label>
+        <label class="field"><span>บัญชีย่อยเดิม</span><select id="oldAccountFilter"></select></label>
+        <label class="field"><span>บัญชีย่อยใหม่</span><select id="newAccountFilter"></select>
         </label>
         <div class="check-grid">
           <label><input type="checkbox" id="hasCondition"> มีเงื่อนไข</label>
@@ -112,6 +115,6 @@
     <div id="detailBody" class="detail-body"></div>
   </dialog>
 
-  <script src="assets/js/app.js"></script>
+  <script src="assets/js/app.js?v=2.0.0"></script>
 </body>
 </html>

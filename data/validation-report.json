@@ -1,0 +1,20 @@
+{
+  "record_count": 1360,
+  "added": 0,
+  "removed": 0,
+  "modified": 0,
+  "unchanged": 1360,
+  "ambiguous_identity_rows": 0,
+  "condition_count": 514,
+  "warning_count": 93,
+  "change_counts": {
+    "A": 42,
+    "C1": 146,
+    "C2": 61,
+    "C3": 1,
+    "C4": 88,
+    "C5": 108,
+    "C6": 426,
+    "SAME": 727
+  }
+}

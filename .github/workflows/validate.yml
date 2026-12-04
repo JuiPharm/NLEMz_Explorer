@@ -1,0 +1,37 @@
+name: NLEM data and application checks
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, feature/nlem-v2-data-pipeline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install -r requirements.txt
+      - name: Verify source, derived data, metadata and code map
+        run: python scripts/build_from_excel.py "data/$(python -c 'import json; print(json.load(open("data/meta.json"))["source_file"])')" --check
+      - name: Verify stable IDs
+        run: python -m unittest discover -s tests -p 'test_*.py'
+      - name: Verify JavaScript syntax
+        run: node --check assets/js/app.js
+      - name: Verify search and filter regression
+        run: node --test tests/app.test.cjs
+      - name: Install browser test dependency
+        run: npm install --no-save --package-lock=false playwright@1.51.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Browser smoke test (desktop and mobile)
+        run: |
+          python -m http.server 8765 --bind 127.0.0.1 &
+          node tests/browser.cjs
