@@ -1,13 +1,25 @@
 
+const hasValue = v => !['', '-', '–', '—'].includes(String(v ?? '').trim());
+const changeCodes = v => [...new Set(String(v ?? '').split(',').map(c=>c.trim()).filter(hasValue))];
+const accountValues = v => String(v ?? '').split(',').map(x=>x.trim()).filter(hasValue);
+const inOld = r => hasValue(r['บัญชีย่อยเดิม']) && r['บัญชีย่อยเดิม'].trim() !== 'เพิ่ม';
+const inNew = r => hasValue(r['บัญชีย่อยใหม่']) && !['ตัดออก','ออก'].includes(r['บัญชีย่อยใหม่'].trim());
+const changed = r => changeCodes(r.change_code).some(c=>!['SAME','S'].includes(c));
+function readStorage(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return Array.isArray(v) ? v.filter(x=>typeof x==='string') : fallback; }
+  catch { return fallback; }
+}
+function writeStorage(key, value) { try { localStorage.setItem(key, value); } catch {} }
+function getTheme() { try { return localStorage.getItem('nlem-theme')==='light'?'light':'dark'; } catch { return 'dark'; } }
 const state = {
   data: [],
   filtered: [],
   q: '',
   view: 'all',
-  filters: { group:'', sub1:'', dosage:'', change:'', hasCondition:false, hasWarning:false, favOnly:false },
-  favorites: JSON.parse(localStorage.getItem('nlem-favorites') || '[]'),
-  recent: JSON.parse(localStorage.getItem('nlem-recent') || '[]'),
-  theme: localStorage.getItem('nlem-theme') || 'dark',
+  filters: { group:'', sub1:'', dosage:'', change:[], oldAccount:'', newAccount:'', hasCondition:false, hasWarning:false, favOnly:false },
+  favorites: readStorage('nlem-favorites', []),
+  recent: readStorage('nlem-recent', []),
+  theme: getTheme(),
   meta: {}
 };
 
@@ -27,6 +39,8 @@ const els = {
   sub1Filter: document.getElementById('sub1Filter'),
   dosageFilter: document.getElementById('dosageFilter'),
   changeFilter: document.getElementById('changeFilter'),
+  oldAccountFilter: document.getElementById('oldAccountFilter'),
+  newAccountFilter: document.getElementById('newAccountFilter'),
   hasCondition: document.getElementById('hasCondition'),
   hasWarning: document.getElementById('hasWarning'),
   favOnly: document.getElementById('favOnly'),
@@ -39,20 +53,20 @@ const els = {
   themeToggle: document.getElementById('themeToggle'),
 };
 
-const thaiMap = {'ำ':'า','เเ':'แ'};
+const thaiMap = {'เเ':'แ'};
 const synonyms = {
   'tab':'tablet','tabs':'tablet','ยาเม็ด':'tablet','เม็ด':'tablet',
   'cap':'capsule','caps':'capsule','แคปซูล':'capsule',
   'inj':'injection','ฉีด':'injection','ยาฉีด':'injection',
-  'syr':'syrup','น้ำ':'solution','susp':'suspension',
+  'syr':'syrup','น้ำ':'solution','susp':'suspension','พารา':'paracetamol','พาราเซตามอล':'paracetamol',
   'old':'บัญชีเดิม','new':'บัญชีใหม่','same':'same','warn':'คำเตือน'
 };
 
 function normalize(s=''){
   s = String(s).toLowerCase().trim();
   Object.entries(thaiMap).forEach(([a,b])=>s=s.split(a).join(b));
-  s = s.normalize('NFKC').replace(/[^\p{L}\p{N}\s./()-]/gu, ' ');
-  Object.entries(synonyms).forEach(([a,b])=>{ s = s.replace(new RegExp(`\\b${escapeRx(a)}\\b`,'g'), b); });
+  s = s.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}\s./()-]/gu, ' ');
+  Object.entries(synonyms).forEach(([a,b])=>{ s = s.replace(new RegExp(`(^|[^\\p{L}\\p{M}\\p{N}])(${escapeRx(a)})(?=$|[^\\p{L}\\p{M}\\p{N}])`,'gu'), (_,prefix)=>prefix+b); });
   return s.replace(/\s+/g,' ').trim();
 }
 function escapeRx(s){ return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
@@ -71,22 +85,24 @@ function levenshtein(a,b){
 }
 function scoreRecord(rec, nq){
   if (!nq) return 1;
-  const text = rec._ntext;
-  if (text.includes(nq)) return 120 - Math.min(text.indexOf(nq), 60);
-  const terms = nq.split(' ').filter(Boolean);
-  let score = 0;
-  for (const term of terms){
-    if (rec._tokens.has(term)) score += 40;
-    else if ([...rec._tokens].some(t=>t.startsWith(term))) score += 24;
-    else {
-      let best = 0;
-      for (const t of rec._tokens){
-        if (Math.abs(t.length - term.length) > 2) continue;
-        const d = levenshtein(term, t);
-        if (d <= 2) best = Math.max(best, 14 - d*4);
-      }
-      score += best;
+  if (rec._name === nq) return 500;
+  if (rec._name.startsWith(nq)) return 400;
+  if (rec._name.includes(nq)) return 300;
+  if (rec._ntext.includes(nq)) return 150;
+  let score=0;
+  for (const term of nq.split(' ').filter(Boolean)){
+    if (rec._tokens.has(term)) { score+=40; continue; }
+    if (term.length>=2 && [...rec._tokens].some(t=>t.startsWith(term))) { score+=24; continue; }
+    if (term.length<4 || /[0-9]/.test(term)) return 0;
+    let best=0;
+    for (const t of rec._nameTokens){
+      const limit=term.length>=7?2:1;
+      if (Math.abs(t.length-term.length)>limit) continue;
+      const d=levenshtein(term,t);
+      if(d<=limit) best=Math.max(best,14-d*4);
     }
+    if(!best) return 0;
+    score+=best;
   }
   return score;
 }
@@ -104,28 +120,30 @@ function esc(s){ return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&
 function saveRecent(q){
   if (!q) return;
   state.recent = [q, ...state.recent.filter(x=>x!==q)].slice(0,8);
-  localStorage.setItem('nlem-recent', JSON.stringify(state.recent));
+  writeStorage('nlem-recent', JSON.stringify(state.recent));
 }
 function toggleFav(id){
   state.favorites = state.favorites.includes(id) ? state.favorites.filter(x=>x!==id) : [...state.favorites, id];
-  localStorage.setItem('nlem-favorites', JSON.stringify(state.favorites));
+  writeStorage('nlem-favorites', JSON.stringify(state.favorites));
   applyFilters();
 }
 function buildOptions(){
   const addOpt=(el, items, placeholder)=>{
     el.innerHTML = `<option value="">${placeholder}</option>` + items.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
   };
-  const uniq=(key)=> [...new Set(state.data.map(x=>x[key]).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'th'));
+  const uniq=(key)=> [...new Set(state.data.map(x=>x[key]).filter(hasValue))].sort((a,b)=>a.localeCompare(b,'th'));
   addOpt(els.groupFilter, uniq('group_name'),'ทั้งหมด');
   addOpt(els.sub1Filter, uniq('subgroup1_name'),'ทั้งหมด');
   addOpt(els.dosageFilter, uniq('dosage'),'ทั้งหมด');
-  addOpt(els.changeFilter, uniq('change_code'),'ทั้งหมด');
+  els.changeFilter.innerHTML = [...new Set(state.data.flatMap(r=>changeCodes(r.change_code)))].sort().map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
+  addOpt(els.oldAccountFilter, [...new Set(state.data.filter(inOld).flatMap(r=>accountValues(r['บัญชีย่อยเดิม'])))].sort(),'ทั้งหมด');
+  addOpt(els.newAccountFilter, [...new Set(state.data.filter(inNew).flatMap(r=>accountValues(r['บัญชีย่อยใหม่'])))].sort(),'ทั้งหมด');
 }
 function applyViewFilter(rec){
-  const oldV = !!rec['บัญชีย่อยเดิม'], newV = !!rec['บัญชีย่อยใหม่'];
+  const oldV = inOld(rec), newV = inNew(rec);
   if (state.view==='old') return oldV;
   if (state.view==='new') return newV;
-  if (state.view==='changed') return rec.change_code && rec.change_code!=='SAME';
+  if (state.view==='changed') return changed(rec);
   return true;
 }
 function applyFilters(){
@@ -136,9 +154,11 @@ function applyFilters(){
     if (f.group && rec.group_name !== f.group) return false;
     if (f.sub1 && rec.subgroup1_name !== f.sub1) return false;
     if (f.dosage && rec.dosage !== f.dosage) return false;
-    if (f.change && rec.change_code !== f.change) return false;
-    if (f.hasCondition && !rec['เงื่อนไข']) return false;
-    if (f.hasWarning && !rec['คำเตือน/ข้อควรระวัง']) return false;
+    if (f.change.length && !f.change.some(c=>changeCodes(rec.change_code).includes(c))) return false;
+    if (f.oldAccount && (!inOld(rec) || !accountValues(rec['บัญชีย่อยเดิม']).includes(f.oldAccount))) return false;
+    if (f.newAccount && (!inNew(rec) || !accountValues(rec['บัญชีย่อยใหม่']).includes(f.newAccount))) return false;
+    if (f.hasCondition && !hasValue(rec['เงื่อนไข'])) return false;
+    if (f.hasWarning && !hasValue(rec['คำเตือน/ข้อควรระวัง'])) return false;
     if (f.favOnly && !state.favorites.includes(rec.id)) return false;
     rec._score = scoreRecord(rec, nq);
     return nq ? rec._score > 0 : true;
@@ -154,9 +174,9 @@ function render(){
   els.results.innerHTML = state.filtered.map(rec=>{
     const favorite = state.favorites.includes(rec.id);
     const badges = [
-      rec['บัญชีย่อยเดิม'] ? `<span class="badge">เดิม: ${esc(rec['บัญชีย่อยเดิม'])}</span>` : '',
-      rec['บัญชีย่อยใหม่'] ? `<span class="badge accent">ใหม่: ${esc(rec['บัญชีย่อยใหม่'])}</span>` : '',
-      rec.change_code ? `<span class="badge ${rec.change_code!=='SAME'?'warn':''}">${esc(rec.change_code)}</span>` : '',
+      inOld(rec) ? `<span class="badge">เดิม: ${esc(rec['บัญชีย่อยเดิม'])}</span>` : '',
+      inNew(rec) ? `<span class="badge accent">ใหม่: ${esc(rec['บัญชีย่อยใหม่'])}</span>` : '',
+      rec.change_code ? `<span class="badge ${changed(rec)?'warn':''}">${esc(rec.change_code)}</span>` : '',
     ].join('');
     return `<article class="card">
       <h3 class="card-title">${highlight(rec.generic_name, state.q)}</h3>
@@ -164,8 +184,8 @@ function render(){
       <p>${highlight([rec.dosage, rec.strength_salt].filter(Boolean).join(' • '), state.q)}</p>
       <p style="margin-top:10px">${highlight([rec.group_name, rec.subgroup1_name].filter(Boolean).join(' / '), state.q)}</p>
       <div class="card-actions">
-        <button class="icon-btn" data-action="detail" data-id="${rec.id}">ดูรายละเอียด</button>
-        <button class="icon-btn" data-action="fav" data-id="${rec.id}">${favorite ? '★ โปรด' : '☆ โปรด'}</button>
+        <button class="icon-btn" data-action="detail" data-id="${esc(rec.id)}">ดูรายละเอียด</button>
+        <button class="icon-btn" data-action="fav" data-id="${esc(rec.id)}">${favorite ? '★ โปรด' : '☆ โปรด'}</button>
       </div>
     </article>`;
   }).join('');
@@ -176,8 +196,9 @@ function render(){
 function renderChips(){
   const chips = [];
   if (state.q) chips.push(['ค้นหา', state.q, ()=>{state.q=''; els.search.value=''; applyFilters();}]);
-  const map = [['group','หมวดใหญ่'],['sub1','หมวดย่อย 1'],['dosage','รูปแบบยา'],['change','Code']];
-  map.forEach(([k,label])=>{ if (state.filters[k]) chips.push([label, state.filters[k], ()=>{state.filters[k]=''; if(k==='group')els.groupFilter.value=''; if(k==='sub1')els.sub1Filter.value=''; if(k==='dosage')els.dosageFilter.value=''; if(k==='change')els.changeFilter.value=''; applyFilters();}]);});
+  const map = [['group','หมวดใหญ่','groupFilter'],['sub1','หมวดย่อย 1','sub1Filter'],['dosage','รูปแบบยา','dosageFilter'],['oldAccount','บัญชีเดิม','oldAccountFilter'],['newAccount','บัญชีใหม่','newAccountFilter']];
+  map.forEach(([k,label,el])=>{ if(state.filters[k]) chips.push([label,state.filters[k],()=>{state.filters[k]='';els[el].value='';applyFilters();}]); });
+  for(const c of state.filters.change) chips.push(['Code',c,()=>{state.filters.change=state.filters.change.filter(x=>x!==c); for(const o of els.changeFilter.options)o.selected=state.filters.change.includes(o.value);applyFilters();}]);
   if (state.filters.hasCondition) chips.push(['มีเงื่อนไข','ใช่', ()=>{state.filters.hasCondition=false; els.hasCondition.checked=false; applyFilters();}]);
   if (state.filters.hasWarning) chips.push(['มีคำเตือน','ใช่', ()=>{state.filters.hasWarning=false; els.hasWarning.checked=false; applyFilters();}]);
   if (state.filters.favOnly) chips.push(['รายการโปรด','ใช่', ()=>{state.filters.favOnly=false; els.favOnly.checked=false; applyFilters();}]);
@@ -193,7 +214,7 @@ function renderSuggestions(){
   const defaults = ['บัญชีใหม่','บัญชีเดิม','ยาฉีด','tablet','capsule','C4','มีคำเตือน','มีเงื่อนไข'];
   let suggestions = defaults;
   if (q){
-    const pool = state.data.flatMap(r=>[r.generic_name, r.dosage, r.change_code, r.group_name]).filter(Boolean);
+    const pool = state.data.flatMap(r=>[r.generic_name, r.dosage, ...changeCodes(r.change_code), r.group_name]).filter(Boolean);
     suggestions = [...new Set(pool.filter(v=>normalize(v).includes(q)).slice(0,8))];
     if (!suggestions.length) suggestions = defaults.filter(v=>normalize(v).includes(q) || q.includes(normalize(v)));
   }
@@ -209,17 +230,17 @@ function showDetail(id){
     ['หมวดหมู่', [rec.group_name, rec.subgroup1_name, rec.subgroup2_name, rec.subgroup3_name].filter(Boolean).join(' / ') || '-'],
     ['บัญชีเก่า / ใหม่', `เดิม: ${rec['บัญชีย่อยเดิม']||'-'}\nใหม่: ${rec['บัญชีย่อยใหม่']||'-'}`],
     ['Change', [rec.change_code, rec.change_label, rec.change_meaning].filter(Boolean).join(' • ') || '-'],
-    ['เงื่อนไข', rec['เงื่อนไข'] || '-'],
-    ['คำเตือน/ข้อควรระวัง', rec['คำเตือน/ข้อควรระวัง'] || '-'],
-    ['หมายเหตุ', [rec['หมายเหตุ'], rec['อื่นๆ'], rec.change_detail].filter(Boolean).join('\n') || '-'],
+    ['เงื่อนไข', hasValue(rec['เงื่อนไข'])?rec['เงื่อนไข']:'-'],
+    ['คำเตือน/ข้อควรระวัง', hasValue(rec['คำเตือน/ข้อควรระวัง'])?rec['คำเตือน/ข้อควรระวัง']:'-'],
+    ['หมายเหตุ', [rec['หมายเหตุ'], rec['อื่นๆ'], rec.change_detail].filter(hasValue).join('\n') || '-'],
     ['ประกาศราชกิจจาฯ', rec['ประกาศราชกิจจาฯ'] || '-']
   ];
   els.detailBody.innerHTML = `<div class="detail-grid">${blocks.map(([h,v])=>`<section class="detail-block"><h4>${esc(h)}</h4><p>${esc(v).replace(/\n/g,'<br>')}</p></section>`).join('')}</div>`;
   els.dialog.showModal();
 }
 function exportCSV(){
-  const headers = ['id','generic_name','dosage','strength_salt','group_name','subgroup1_name','บัญชีย่อยเดิม','บัญชีย่อยใหม่','change_code','เงื่อนไข','คำเตือน/ข้อควรระวัง'];
-  const rows = [headers.join(',')].concat(state.filtered.map(r=>headers.map(h=>`"${String(r[h]||'').replace(/"/g,'""')}"`).join(',')));
+  const headers = ['id','generic_name','dosage','strength_salt','group_name','subgroup1_name','subgroup2_name','subgroup3_name','บัญชีย่อยเดิม','บัญชีย่อยใหม่','change_code','change_meaning','change_detail','เงื่อนไข','คำเตือน/ข้อควรระวัง','หมายเหตุ','อื่นๆ','ประกาศราชกิจจาฯ','dataset_version'];
+  const rows = [headers.join(',')].concat(state.filtered.map(r=>headers.map(h=>`"${String(h==='dataset_version'?state.meta.dataset_version:(r[h]??'')).replace(/^[\s]*[=+@-](?=.)/,m=>"'"+m).replace(/"/g,'""')}"`).join(',')));
   const blob = new Blob(["\ufeff"+rows.join('\n')], {type:'text/csv;charset=utf-8;'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -230,21 +251,30 @@ function exportCSV(){
 function setTheme(theme){
   state.theme = theme;
   document.body.classList.toggle('light', theme==='light');
-  localStorage.setItem('nlem-theme', theme);
+  writeStorage('nlem-theme', theme);
 }
 async function init(){
-  const [dataRes, metaRes] = await Promise.all([fetch('data/nlem.json'), fetch('data/meta.json')]);
+  const [dataRes, metaRes, codeRes] = await Promise.all(['data/nlem.json','data/meta.json','data/code-map.json'].map(url=>fetch(url,{cache:'no-cache'})));
+  if(![dataRes,metaRes,codeRes].every(r=>r.ok)) throw Error('Data fetch failed');
   state.data = await dataRes.json();
   state.meta = await metaRes.json();
+  const codeMap = await codeRes.json();
+  if(!Array.isArray(state.data) || state.meta.record_count!==state.data.length || new Set(state.data.map(r=>r.id)).size!==state.data.length) throw Error('Dataset integrity check failed');
   state.data.forEach(rec=>{
-    rec._ntext = normalize(rec.search_text || '');
+    const codes = changeCodes(rec.change_code);
+    rec.change_label = codes.map(c=>codeMap[c]?.name||c).join(', ');
+    rec.change_meaning = codes.map(c=>codeMap[c]?.meaning||'').filter(hasValue).join('; ');
+    rec._name=normalize(rec.generic_name);
+    rec._nameTokens=new Set(rec._name.split(' ').filter(Boolean));
+    rec._ntext = normalize([rec.generic_name,rec.dosage,rec.strength_salt,rec.group_name,rec.group_desc,rec.subgroup1_name,rec.subgroup1_desc,rec.subgroup2_name,rec.subgroup2_desc,rec.subgroup3_name,rec.subgroup3_desc,rec['บัญชีย่อยเดิม'],rec['บัญชีย่อยใหม่'],rec['เงื่อนไข'],rec['คำเตือน/ข้อควรระวัง'],rec['หมายเหตุ'],rec['อื่นๆ'],rec.change_code,rec.change_label,rec.change_meaning,rec.change_detail,inOld(rec)?'บัญชีเดิม':'',inNew(rec)?'บัญชีใหม่':'',hasValue(rec['เงื่อนไข'])?'มีเงื่อนไข':'',hasValue(rec['คำเตือน/ข้อควรระวัง'])?'มีคำเตือน':''].filter(hasValue).join(' '));
     rec._tokens = new Set(rec._ntext.split(' ').filter(Boolean));
   });
   els.statDate.textContent = state.meta.dataset_version || '-';
   buildOptions();
   setTheme(state.theme);
 
-  els.search.addEventListener('input', e=>{ state.q=e.target.value; applyFilters(); });
+  let searchTimer;
+  els.search.addEventListener('input', e=>{ state.q=e.target.value; clearTimeout(searchTimer); searchTimer=setTimeout(applyFilters,120); });
   els.search.addEventListener('change', ()=>saveRecent(state.q));
   els.viewMode.querySelectorAll('.seg').forEach(btn=>btn.onclick=()=>{
     els.viewMode.querySelectorAll('.seg').forEach(x=>x.classList.remove('active'));
@@ -253,11 +283,13 @@ async function init(){
   els.groupFilter.onchange=e=>{state.filters.group=e.target.value; applyFilters();};
   els.sub1Filter.onchange=e=>{state.filters.sub1=e.target.value; applyFilters();};
   els.dosageFilter.onchange=e=>{state.filters.dosage=e.target.value; applyFilters();};
-  els.changeFilter.onchange=e=>{state.filters.change=e.target.value; applyFilters();};
+  els.changeFilter.onchange=e=>{state.filters.change=Array.from(e.target.selectedOptions,o=>o.value);applyFilters();};
+  els.oldAccountFilter.onchange=e=>{state.filters.oldAccount=e.target.value;applyFilters();};
+  els.newAccountFilter.onchange=e=>{state.filters.newAccount=e.target.value;applyFilters();};
   els.hasCondition.onchange=e=>{state.filters.hasCondition=e.target.checked; applyFilters();};
   els.hasWarning.onchange=e=>{state.filters.hasWarning=e.target.checked; applyFilters();};
   els.favOnly.onchange=e=>{state.filters.favOnly=e.target.checked; applyFilters();};
-  els.clearBtn.onclick=()=>{ state.q=''; els.search.value=''; state.filters={group:'',sub1:'',dosage:'',change:'',hasCondition:false,hasWarning:false,favOnly:false}; ['groupFilter','sub1Filter','dosageFilter','changeFilter'].forEach(k=>els[k].value=''); ['hasCondition','hasWarning','favOnly'].forEach(k=>els[k].checked=false); state.view='all'; els.viewMode.querySelectorAll('.seg').forEach((x,i)=>x.classList.toggle('active', i===0)); applyFilters(); };
+  els.clearBtn.onclick=()=>{ state.q=''; els.search.value=''; state.filters={group:'',sub1:'',dosage:'',change:[],oldAccount:'',newAccount:'',hasCondition:false,hasWarning:false,favOnly:false}; ['groupFilter','sub1Filter','dosageFilter','oldAccountFilter','newAccountFilter'].forEach(k=>els[k].value=''); for(const o of els.changeFilter.options)o.selected=false; ['hasCondition','hasWarning','favOnly'].forEach(k=>els[k].checked=false); state.view='all'; els.viewMode.querySelectorAll('.seg').forEach((x,i)=>x.classList.toggle('active', i===0)); applyFilters(); };
   els.exportBtn.onclick=exportCSV;
   els.closeDetail.onclick=()=>els.dialog.close();
   els.themeToggle.onclick=()=>setTheme(state.theme==='light'?'dark':'light');

@@ -2,5 +2,8 @@
   "dataset_name": "National List of Essential Medicines Thailand",
   "dataset_version": "2026-04-21",
   "record_count": 1360,
-  "source_file": "media.php 2.xlsx"
+  "source_file": "source-media.php 2.xlsx",
+  "app_version": "2.0.0",
+  "source_announcement_date": "2026-03-30",
+  "source_git_blob": "8d33f81275ae63b25e4afdb810c27390d9234876"
 }
